@@ -8,23 +8,23 @@ General Pueyrredon = código INDEC **06357**. En algunos archivos aparece como `
   - **Responde 400 a las Edge Functions**, así que se consulta desde la base: `bot.listar_paquete()`.
   - Los archivos de `/sites/default/files/` se bajan bien desde la función.
 - CSV en Latin-1 o UTF-8, separados con `;` o `,`. El formato cambia según el año.
-- Primera tanda:
+- Primera tanda (ids verificados con `package_list`; un id inexistente devuelve una página HTML con estado 200):
   - nacidos-vivos
   - habilitaciones-comerciales (formatos distintos en 2025, 2022-24, 2020 y 1955-2019)
   - clubes (lista 2018)
-  - gastos-devengados-mensuales-datos-históricos (columnas por mes, pesos nominales) y clasificador-gastos
-  - recursos-percibidos-mensuales
+  - gastos-devengados-mensuales-datos-históricos (columnas por mes, pesos nominales; no hay paquete `clasificador-gastos` aparte)
+  - recursos-percibidos-mensuales-datos-históricos
   - arribos-de-turistas (formato ancho: un mes por fila, un año por columna)
   - ocupación-hotelera, procedencia-de-turistas, gasto-turístico, turismo-en-fines-de-semana-largo
   - mortalidad-infantil, partos-y-cesáreas
-  - estadísticas-criminales, violencia-de-género
-  - parque-automotor, inscripciones-iniciales-de-autos, robos-y-recuperos
+  - estadísticas-criminales, violencia-de-género-y-femicidios
+  - parque-automotor, inscripciones-iniciales-de-autos, robos-y-recuperos-de-autos
   - pauta-publicitaria-oficial
   - zoonosis-castraciones
   - calidad-recreativa-de-playas
-  - llamados-al-147
+  - centro-de-atención-al-vecino-llamados-al-147
   - sube-transacciones-diarias
-  - pasajeros-del-aeropuerto
+  - pasajeros-del-aeropuerto-astor-piazzolla
   - residuos-recuperados
 - Evitar planta-de-personal (datos personales); si se usa, solo agregada.
 

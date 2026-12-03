@@ -138,7 +138,7 @@ async function cargarTablas() {
            col_description(format('datos.%I', c.table_name)::regclass, c.ordinal_position) as nota,
            obj_description(format('datos.%I', c.table_name)::regclass, 'pg_class') as nota_tabla
     from information_schema.columns c
-    where c.table_schema = 'datos' and c.table_name not in ('cargas', 'fuentes')
+    where c.table_schema = 'datos' and c.table_name <> 'cargas'
       and c.column_name not in ('cargado_en', 'archivo_origen')
     order by c.table_name, c.ordinal_position`;
   const mapa = new Map<string, TablaEsquema>();
