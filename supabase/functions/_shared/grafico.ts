@@ -10,6 +10,8 @@ export interface PedidoGrafico {
   serie?: string | null;  // columna que separa series (formato largo)
   titulo: string;
   unidad?: string | null;
+  y2?: string[];          // columnas en un 2.º eje (derecha), para cruzar unidades distintas
+  unidad2?: string | null;
 }
 
 const COLORES = ["#1f77b4", "#d62728", "#2ca02c", "#ff7f0e", "#9467bd", "#8c564b", "#17becf", "#7f7f7f"];
@@ -25,11 +27,17 @@ export function validarGrafico(p: Partial<PedidoGrafico> | null | undefined, fil
   if (!y.length) return null;
   const serie = p.serie && cols.includes(p.serie) ? p.serie : null;
   if (serie && y.length > 1) return null;
+  const y2 = serie ? [] : (Array.isArray(p.y2) ? p.y2 : []).filter((c) =>
+    cols.includes(c) && !y.includes(c) && filas.some((f) => typeof f[c] === "number")
+  );
+  // Gráfico de categorías (x repetida) no tiene sentido: una etiqueta, un valor.
+  if (!serie && new Set(filas.map((f) => String(f[p.x!]))).size < filas.length) return null;
   return {
     tipo: p.tipo === "bar" ? "bar" : "line",
     x: p.x, y, serie,
     titulo: String(p.titulo ?? "").slice(0, 120),
     unidad: p.unidad ? String(p.unidad).slice(0, 20) : null,
+    ...(y2.length ? { y2, unidad2: p.unidad2 ? String(p.unidad2).slice(0, 20) : null } : {}),
   };
 }
 
@@ -47,14 +55,21 @@ export function configChart(p: PedidoGrafico, filas: Fila[], pie: string) {
       borderColor: COLORES[i], backgroundColor: COLORES[i], fill: false, spanGaps: true,
     }));
   } else {
-    datasets = p.y.slice(0, 8).map((c, i) => ({
-      label: c.replace(/_/g, " "),
+    const y2 = p.y2 ?? [];
+    datasets = [...p.y, ...y2].slice(0, 8).map((c, i) => ({
+      label: c.replace(/_/g, " ") + (y2.includes(c) && p.unidad2 ? ` (${p.unidad2}, eje der.)` : ""),
       data: etiquetas.map((e) => {
         const f = filas.find((r) => String(r[p.x]) === e);
         return typeof f?.[c] === "number" ? f[c] : null;
       }),
+      yAxisID: y2.includes(c) ? "y2" : "y",
       borderColor: COLORES[i], backgroundColor: COLORES[i], fill: false, spanGaps: true,
     }));
+  }
+  // deno-lint-ignore no-explicit-any
+  const scales: any = { y: { title: { display: !!p.unidad, text: p.unidad ?? "" } } };
+  if (p.y2?.length) {
+    scales.y2 = { position: "right", grid: { drawOnChartArea: false }, title: { display: !!p.unidad2, text: p.unidad2 ?? "" } };
   }
   return {
     type: p.tipo,
@@ -65,7 +80,7 @@ export function configChart(p: PedidoGrafico, filas: Fila[], pie: string) {
         subtitle: { display: true, text: pie, position: "bottom", font: { size: 10 } },
         legend: { display: datasets.length > 1 },
       },
-      scales: { y: { title: { display: !!p.unidad, text: p.unidad ?? "" } } },
+      scales,
       elements: { point: { radius: etiquetas.length > 40 ? 0 : 3 } },
     },
   };

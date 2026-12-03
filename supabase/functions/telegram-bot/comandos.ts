@@ -225,6 +225,9 @@ Preguntá en castellano, por ejemplo:
 • ¿Cómo evolucionó la pobreza en Mar del Plata desde 2020 comparada con el país?
 • ¿Cuántas toneladas de langostino se desembarcaron en Mar del Plata en 2025?
 • ¿Cuál fue el día más caluroso del último año en Mar del Plata?
+• ¿Hay relación entre lo que se pesca y el desempleo en la ciudad desde 2018?
+
+No hace falta usar comandos ni frases fijas: podés preguntar cualquier cosa y cruzar fuentes. Si el dato no está en la base, te lo dice.
 
 <b>Comandos</b>
 /desempleo — desocupación MdP vs. país (EPH-INDEC)

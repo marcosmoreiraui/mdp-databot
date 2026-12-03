@@ -1,5 +1,6 @@
 // Pruebas de las defensas del bot que no requieren base ni IA:
 //   deno run -A scripts/pruebas/probar_seguridad.ts
+import { validarGrafico, configChart } from "../../supabase/functions/_shared/grafico.ts";
 import { tablaTexto, validarSQL, verificarNumeros, periodoDeFilas } from "../../supabase/functions/_shared/consulta.ts";
 
 let fallas = 0;
@@ -11,6 +12,8 @@ for (const q of [
   "with x as (select * from datos.eph_pobreza) select * from x",
   "select * from datos.pesca_especie_puerto_anual where especie ilike '%update%'", // palabra dentro de un literal
   "-- comentario\nselect 1",
+  // cruce entre fuentes con correlación
+  "with p as (select anio, sum(toneladas) t from datos.pesca_puerto_mensual where puerto='Mar del Plata' group by anio), d as (select anio, avg(tasa_desocupacion) d from datos.eph_tasas where area='Mar del Plata' group by anio) select p.anio, p.t, d.d, corr(p.t, d.d) over () as correlacion from p join d using (anio) order by p.anio",
 ]) ok(validarSQL(q).ok, `permitido: ${q.slice(0, 60)}`);
 
 // SQL rechazado
@@ -45,6 +48,16 @@ ok(verificarNumeros("La diferencia es de 2,3 puntos.", filas).join() === "2,3", 
 ok(periodoDeFilas([{ periodo: "1T2024" }, { periodo: "2T2026" }, { periodo: "4T2025" }]) === "1.º trim. 2024 a 2.º trim. 2026", "período trimestral");
 ok(periodoDeFilas([{ fecha: "2026-11-30" }, { fecha: "2026-12-02" }]) === "30/11/2026 y 02/12/2026", "período por fecha");
 console.log(tablaTexto(filas.slice(0, 2)));
+
+// Gráfico con dos ejes y rechazo de x repetida
+{
+  const filas = [{ anio: 2024, t: 366592.3, d: 7.3 }, { anio: 2025, t: 401297.4, d: 7.2 }, { anio: 2023, t: 381372.1, d: 7.4 }];
+  const g = validarGrafico({ tipo: "line", x: "anio", y: ["t"], y2: ["d"], unidad: "t", unidad2: "%", titulo: "x" }, filas);
+  ok(!!g && g.y2?.[0] === "d", "gráfico: acepta segundo eje");
+  const c = configChart(g!, filas, "pie");
+  ok(c.data.datasets[1].yAxisID === "y2" && !!(c.options.scales as Record<string, unknown>).y2, "gráfico: dataset en eje derecho");
+  ok(validarGrafico({ tipo: "line", x: "anio", y: ["t"], titulo: "x" }, [...filas, { anio: 2025, t: 1, d: 1 }]) === null, "gráfico: rechaza x repetida");
+}
 
 if (fallas) { console.error(`${fallas} pruebas fallaron`); Deno.exit(1); }
 console.log("Todas las pruebas pasaron.");

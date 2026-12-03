@@ -75,16 +75,16 @@ const escalas = new WeakMap<Fila, Record<string, number>>();
 function normalizar(filas: Fila[]): Fila[] {
   return filas.map((f) => {
     const o: Fila = {};
-    const esc: Record<string, number> = {};
+    const escala: Record<string, number> = {};
     for (const [k, v] of Object.entries(f)) {
       if (v instanceof Date) o[k] = v.toISOString().slice(0, 10);
       else if (typeof v === "bigint") o[k] = Number(v);
       else if (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v) && v.length < 20) {
         o[k] = Number(v);
-        esc[k] = (v.split(".")[1] ?? "").length;
+        escala[k] = (v.split(".")[1] ?? "").length;
       } else o[k] = v;
     }
-    escalas.set(o, esc);
+    escalas.set(o, escala);
     return o;
   });
 }
@@ -298,8 +298,11 @@ export function pieFuentes(fuentes: Fuente[], filas: Fila[]): string {
   if (!fuentes.length) lineas.push("📚 <b>Fuente:</b> base MDP Databot (ver /fuentes)");
   const per = periodoDeFilas(filas);
   if (per) lineas.push(`🗓 <b>Período de los datos:</b> ${esc(per)}`);
-  const act = fuentes.map((f) => f.ultima_actualizacion).filter(Boolean);
-  if (act.length) lineas.push(`🔄 <b>Última actualización:</b> ${esc([...new Set(act)].join(", "))}`);
+  // Con varias fuentes, cada fecha lleva el organismo (si no, no se sabe cuál es cuál).
+  const act = fuentes.filter((f) => f.ultima_actualizacion).map((f) =>
+    fuentes.length > 1 ? `${f.ultima_actualizacion} (${f.organismo.split(/ [(–-]/)[0]})` : String(f.ultima_actualizacion)
+  );
+  if (act.length) lineas.push(`🔄 <b>Última actualización:</b> ${esc([...new Set(act)].join("; "))}`);
   if (fuentes.some((f) => f.id === "magyp_desembarques")) {
     // Solo si las filas incluyen el año en curso (o no se sabe de qué año son).
     const anioActual = new Date(Date.now() - 3 * 3600_000).getUTCFullYear();

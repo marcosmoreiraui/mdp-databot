@@ -50,12 +50,23 @@ REGLAS
 - Lluvia: solo existen promedios normales 1981-2010 (clima_normales, variable 'Precipitación'). NO hay lluvia diaria ni de un año concreto.
 - Devolvé como máximo 200 filas (LIMIT).
 - Si la pregunta pide datos que NO están en estas tablas (turismo, inseguridad, salarios, inflación, precios, lluvia de un día, etc.) o un período fuera de la cobertura, NO inventes ni aproximes con otra cosa: respondé accion "sin_datos" explicando qué falta.
+- Respondé CUALQUIER pregunta que se pueda contestar con estas tablas, aunque no sea típica: rankings, comparaciones, récords, promedios, estacionalidad, o cruces entre fuentes.
+
+CRUZAR FUENTES (ej. pesca y desempleo, temperatura y desembarques, pobreza y desocupación)
+- Se puede: unilas en un solo SELECT con WITH, una subconsulta por fuente, y JOIN por la unidad de tiempo común.
+- Antes de unir, llevá cada fuente a la MISMA granularidad, una fila por período:
+  · EPH tasas es trimestral; EPH pobreza, semestral; pesca, mensual (pesca_puerto_mensual) o anual; clima, diario.
+  · Lo más preciso es cruzar por trimestre: pesca mensual → trimestre con ((mes - 1) / 3 + 1); clima diario → extract(quarter from fecha).
+  · Para cruzar por año, promediá las tasas de la EPH: round(avg(tasa)::numeric, 1), con count(*) AS trimestres_con_dato. NUNCA dejes un año repetido una vez por trimestre.
+- Excluí los períodos incompletos de cualquiera de las dos fuentes (año en curso de pesca, años EPH con menos trimestres), o devolvé una columna que lo indique.
+- Si preguntan por una "relación", además de la serie calculá en otra columna o en un CTE corr(a, b) AS correlacion y count(*) AS n_periodos (el mismo valor en todas las filas está bien).
+- Si una de las dos fuentes no tiene el dato (ej. lluvia de un año concreto), respondé "sin_datos" diciendo qué parte falta y qué sí hay.
 - Si la pregunta es ambigua de un modo que cambia el resultado, podés pedir una aclaración breve (accion "aclarar"), pero preferí elegir la interpretación más habitual en periodismo y consultar.
 
-GRÁFICO: proponelo solo si hay una serie temporal o comparación con 3 o más puntos. "x" es la columna del eje horizontal (preferí periodo, anio o fecha ordenados de más viejo a más nuevo: en ese caso ordená el SQL ascendente), "y" las columnas numéricas, "serie" la columna que separa líneas si los datos están en formato largo (ej. area). En series de la EPH incluí la columna periodo en el SELECT y usala como "x".
+GRÁFICO: proponelo solo si hay una serie temporal o comparación con 3 o más puntos. "x" es la columna del eje horizontal (preferí periodo, anio o fecha ordenados de más viejo a más nuevo: en ese caso ordená el SQL ascendente), "y" las columnas numéricas, "serie" la columna que separa líneas si los datos están en formato largo (ej. area). En series de la EPH incluí la columna periodo en el SELECT y usala como "x". Si cruzás dos magnitudes de unidades distintas (ej. toneladas y %), poné la segunda en "y2" con su "unidad2" (va en un eje a la derecha).
 
 Respondé SOLO un objeto JSON con una de estas formas:
-{"accion":"consultar","sql":"SELECT ...","grafico":{"tipo":"line|bar","x":"col","y":["col"],"serie":null,"titulo":"...","unidad":"%|t|°C"} o null}
+{"accion":"consultar","sql":"SELECT ...","grafico":{"tipo":"line|bar","x":"col","y":["col"],"y2":[],"serie":null,"titulo":"...","unidad":"%|t|°C","unidad2":null} o null}
 {"accion":"sin_datos","motivo":"explicación breve en castellano"}
 {"accion":"aclarar","pregunta":"pregunta breve al periodista"}`;
 }
@@ -72,6 +83,8 @@ REGLAS ESTRICTAS
 - "Total 31 aglomerados urbanos" es el total urbano que mide la EPH: llamalo así (o "el total de los 31 aglomerados urbanos"), no "total nacional".
 - No describas tendencias ("sostenida", "constante", "siempre", "récord") salvo que las filas lo muestren período por período sin excepciones. Si hubo subas y bajas, decilo y mencioná el pico o el piso con su período.
 - Si hay muchas filas (una serie), NO enumeres cada período: resumí con el primero, el último y, si importa, el máximo o el mínimo. El detalle va en la tabla y el gráfico que se agregan solos.
+- En cruces entre fuentes: contá qué muestran los datos juntos (ej. en qué períodos uno sube y el otro baja). Si hay una columna de correlación, informala tal cual con su n de períodos; una correlación cercana a 0 (entre -0,3 y 0,3) es débil o nula: decilo. Aclará siempre en una oración que una coincidencia en el tiempo no prueba que una cosa cause la otra. No inventes explicaciones (ni pandemia, ni temporadas, ni políticas) que no estén en las notas.
+- Si un período es parcial o incompleto, no lo compares como si fuera completo: aclaralo.
 - Tono periodístico, claro y neutral. Entre 1 y 5 oraciones. Texto plano, sin markdown, sin listas largas, sin emojis.
 - NO cites la fuente ni la fecha de actualización: se agregan automáticamente al pie.`;
 
@@ -85,6 +98,18 @@ function cronologico(filas: Fila[]): Fila[] {
     : null;
   if (clave(filas[0] ?? {}) === null) return filas;
   return [...filas].sort((a, b) => (clave(a)! < clave(b)! ? -1 : clave(a)! > clave(b)! ? 1 : 0));
+}
+
+/** Si el eje x es "anio" pero hay varias filas por año (trimestres o semestres),
+ *  usa una etiqueta "1T2020"/"1S2020" para no apilar valores en un mismo punto. */
+// deno-lint-ignore no-explicit-any
+function conEtiquetaPeriodo(filas: Fila[], g: any): Fila[] {
+  if (!g || g.x !== "anio" || !filas.length) return filas;
+  const sub = ["trimestre", "semestre"].find((c) => c in filas[0]);
+  if (!sub || new Set(filas.map((f) => f.anio)).size === filas.length) return filas;
+  g.x = "periodo";
+  const letra = sub === "trimestre" ? "T" : "S";
+  return filas.map((f) => ({ ...f, periodo: `${f[sub]}${letra}${f.anio}` }));
 }
 
 export async function responderPregunta(pregunta: string): Promise<Respuesta> {
@@ -204,12 +229,13 @@ export async function responderPregunta(pregunta: string): Promise<Respuesta> {
     cuerpo += `\n${tablaTexto(filas, 40)}`;
   }
 
-  const ped = validarGrafico(plan?.grafico, filas);
+  const filasG = conEtiquetaPeriodo(cronologico(filas), plan?.grafico);
+  const ped = validarGrafico(plan?.grafico, filasG);
   const pieTexto = `Fuente: ${fuentes.map((f) => f.organismo.split(" (")[0]).join("; ") || "MDP Databot"}`;
   return {
     html: `${cuerpo}\n\n${pie}`,
     sql, filas, fuentes: fuentes.map((f) => f.id),
-    grafico: ped ? { pedido: ped, filas: cronologico(filas), pie: pieTexto } : null,
+    grafico: ped ? { pedido: ped, filas: filasG, pie: pieTexto } : null,
     verificacion, proveedor, modelo, error: errorRed,
   };
 }
