@@ -167,7 +167,10 @@ function contexto(historial: Turno[]): string {
 const MAX_EXPLORACIONES = 2;
 
 export async function responderPregunta(pregunta: string, historial: Turno[] = []): Promise<Respuesta> {
-  const esquema = await describirEsquema();
+  // Solo las tablas que tienen que ver con la pregunta y las anteriores (el cupo de Groq es chico).
+  const esquema = await describirEsquema(
+    [pregunta, ...historial.flatMap((t) => [t.pregunta, t.interpretada ?? "", t.sql ?? ""])].join(" \n"),
+  );
   const mensajes: Mensaje[] = [
     { role: "system", content: promptSQL(esquema) },
     { role: "user", content: `${contexto(historial)}PREGUNTA NUEVA: ${pregunta}` },

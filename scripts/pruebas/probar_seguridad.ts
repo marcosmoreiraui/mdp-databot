@@ -1,7 +1,7 @@
 // Pruebas de las defensas del bot que no requieren base ni IA:
 //   deno run -A scripts/pruebas/probar_seguridad.ts
 import { validarGrafico, configChart } from "../../supabase/functions/_shared/grafico.ts";
-import { tablaTexto, validarSQL, verificarNumeros, periodoDeFilas } from "../../supabase/functions/_shared/consulta.ts";
+import { elegirTablas, type TablaEsquema, tablaTexto, validarSQL, verificarNumeros, periodoDeFilas } from "../../supabase/functions/_shared/consulta.ts";
 
 let fallas = 0;
 const ok = (cond: boolean, msg: string) => { console.log(cond ? "✔" : "✘", msg); if (!cond) fallas++; };
@@ -30,7 +30,24 @@ for (const q of [
   "select * into datos.copia from datos.eph_tasas",
   "copy datos.eph_tasas to stdout",
   "select * from pg_catalog.pg_roles",
+  "select * from crudo.filas",
+  "select d->>'monto' from CRUDO.filas",
 ]) ok(!validarSQL(q).ok, `rechazado: ${q.slice(0, 60)}`);
+
+// Elección de tablas para el esquema que va a la IA
+const t = (nombre: string, texto: string): TablaEsquema => ({
+  nombre, nota: texto, cols: [], claves: new Set(texto.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/\W+/).filter((w) => w.length >= 4).map((w) => w.slice(0, 5))),
+});
+const catalogo = [
+  t("eph_tasas", "eph tasas desempleo desocupacion empleo"),
+  t("pesca_puerto_mensual", "pesca puerto desembarques toneladas"),
+  t("turismo_arribos", "turismo arribos turistas llegada visitantes"),
+  t("nacidos_vivos", "nacidos vivos nacimientos natalidad"),
+];
+ok(elegirTablas(catalogo, "¿Cuántos turistas llegaron en enero?").includes("turismo_arribos"), "esquema: turistas → turismo_arribos");
+ok(!elegirTablas(catalogo, "¿Cuántos turistas llegaron en enero?").includes("eph_tasas"), "esquema: no manda tablas ajenas");
+ok(elegirTablas(catalogo, "¿y en 2019? select * from datos.nacidos_vivos")[0] === "nacidos_vivos", "esquema: repregunta usa la tabla del SQL anterior");
+ok(elegirTablas(catalogo, "hola").length === 0, "esquema: sin coincidencias no elige nada");
 
 // Verificación de números
 const filas = [

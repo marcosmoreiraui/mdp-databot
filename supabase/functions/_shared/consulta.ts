@@ -18,7 +18,7 @@ const PROHIBIDAS = [
   "prepare", "refresh", "comment", "security", "into", "begin", "commit", "rollback", "savepoint",
 ];
 const FUNCIONES_PROHIBIDAS = /\b(pg_sleep\w*|dblink\w*|lo_\w+|pg_read\w*|pg_ls\w*|pg_stat\w*|set_config|current_setting|pg_terminate\w*|pg_cancel\w*|txid\w*|query_to_xml\w*|http\w*)\s*\(/i;
-const SCHEMAS_PROHIBIDOS = /\b(bot|vault|auth|cron|net|pg_catalog|information_schema|storage|extensions|supabase_\w+|realtime|graphql\w*|public)\s*\./i;
+const SCHEMAS_PROHIBIDOS = /\b(bot|crudo|vault|auth|cron|net|pg_catalog|information_schema|storage|extensions|supabase_\w+|realtime|graphql\w*|public)\s*\./i;
 
 /** Quita literales de texto para poder buscar palabras clave sin falsos positivos. */
 function sinLiterales(q: string) {
@@ -94,44 +94,116 @@ const decimalesDe = (f: Fila, c: string) =>
 
 // ---------------------------------------------------------------------------
 // Descripción del esquema para la IA (desde los COMMENT de la base).
+//
+// Groq gratis tiene un cupo chico de tokens por minuto, y con las tablas del
+// portal municipal el esquema completo no entra. Entonces se manda:
+//  - un CATÁLOGO de una línea por tabla (todas), para que la IA sepa qué hay;
+//  - el DETALLE (columnas y notas) solo de las tablas que tienen que ver con
+//    la pregunta y la conversación previa (por palabras clave);
+//  - los valores válidos de filtros solo si su tabla va en el detalle.
 // ---------------------------------------------------------------------------
-let _esquema: { texto: string; t: number } | null = null;
+export interface TablaEsquema { nombre: string; nota: string; cols: string[]; claves: Set<string> }
+let _tablas: { tablas: TablaEsquema[]; cobertura: string; t: number } | null = null;
 
-export async function describirEsquema(): Promise<string> {
-  if (_esquema && Date.now() - _esquema.t < 30 * 60_000) return _esquema.texto;
+const TIPOS: Record<string, string> = {
+  "integer": "int", "bigint": "int", "smallint": "int", "numeric": "num", "double precision": "num", "real": "num",
+  "text": "texto", "character varying": "texto", "date": "fecha", "boolean": "bool",
+  "timestamp with time zone": "fechahora", "timestamp without time zone": "fechahora",
+};
+
+/** Minúsculas, sin tildes, solo letras y dígitos. */
+const normal = (t: string) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9ñ]+/g, " ");
+/** Raíz corta para que "turistas" encuentre "turismo" y "nacimientos" a "nacidos". */
+const raiz = (w: string) => w.slice(0, 5);
+const VACIAS = new Set(("datos dato tabla valor valores cantidad total anio anual mensual mes fecha cual cuales como cuanto cuantos " +
+  "cuantas donde desde hasta entre sobre segun para por con los las del que una uno año años mar plata general " +
+  "pueyrredon ciudad partido municipio municipal ultimo ultima numero").split(" "));
+// Sinónimos para las tablas del MVP (las nuevas los traen en su COMMENT).
+const SINONIMOS: Record<string, string> = {
+  eph_tasas: "desempleo desocupacion empleo trabajo actividad laboral subocupacion eph aglomerado",
+  eph_pobreza: "pobreza pobres indigencia indigentes eph",
+  pesca: "pesca pesquero puerto desembarques captura especies langostino merluza calamar toneladas barcos flota",
+  clima: "clima temperatura calor frio lluvia lluvias precipitacion viento humedad tiempo meteorologico smn",
+};
+
+function claves(texto: string): string[] {
+  return normal(texto).split(" ").filter((w) => w.length >= 4 && !VACIAS.has(w) && !/^\d+$/.test(w)).map(raiz);
+}
+
+async function cargarTablas() {
+  if (_tablas && Date.now() - _tablas.t < 30 * 60_000) return _tablas;
   const sql = db();
   const cols = await sql`
     select c.table_name as tabla, c.column_name as col, c.data_type as tipo,
            col_description(format('datos.%I', c.table_name)::regclass, c.ordinal_position) as nota,
            obj_description(format('datos.%I', c.table_name)::regclass, 'pg_class') as nota_tabla
     from information_schema.columns c
-    where c.table_schema = 'datos' and c.table_name <> 'cargas'
+    where c.table_schema = 'datos' and c.table_name not in ('cargas', 'fuentes')
       and c.column_name not in ('cargado_en', 'archivo_origen')
     order by c.table_name, c.ordinal_position`;
-  const tablas = new Map<string, { nota: string | null; cols: string[] }>();
+  const mapa = new Map<string, TablaEsquema>();
   for (const c of cols) {
-    if (!tablas.has(c.tabla)) tablas.set(c.tabla, { nota: c.nota_tabla, cols: [] });
-    tablas.get(c.tabla)!.cols.push(`  - ${c.col} (${c.tipo})${c.nota ? `: ${c.nota}` : ""}`);
+    let t = mapa.get(c.tabla);
+    if (!t) {
+      const sin = Object.entries(SINONIMOS).filter(([k]) => c.tabla.startsWith(k)).map(([, v]) => v).join(" ");
+      t = { nombre: c.tabla, nota: c.nota_tabla ?? "", cols: [], claves: new Set(claves(`${c.tabla.replace(/_/g, " ")} ${c.nota_tabla ?? ""} ${sin}`)) };
+      mapa.set(c.tabla, t);
+    }
+    t.cols.push(`  ${c.col} ${TIPOS[c.tipo] ?? c.tipo}${c.nota ? `: ${c.nota}` : ""}`);
   }
-  const partes: string[] = [];
-  for (const [t, d] of tablas) partes.push(`TABLA datos.${t}${d.nota ? ` — ${d.nota}` : ""}\n${d.cols.join("\n")}`);
+  const cob = await sql`select string_agg(format('%s: %s a %s', id, cobertura_desde, cobertura_hasta), '; ' order by id) as v
+                        from datos.fuentes where cobertura_desde is not null`;
+  _tablas = { tablas: [...mapa.values()], cobertura: cob[0]?.v ?? "", t: Date.now() };
+  return _tablas;
+}
 
-  // Valores válidos para filtros (evita que la IA invente nombres).
-  const [areas, puertos, especies, cobertura] = await Promise.all([
-    sql`select string_agg(distinct area, ' | ' order by area) as v from datos.eph_tasas`,
-    sql`select string_agg(distinct puerto, ' | ' order by puerto) as v from datos.pesca_especie_puerto_anual`,
-    sql`select string_agg(distinct especie, ' | ' order by especie) as v
-        from datos.pesca_especie_puerto_anual where puerto = 'Mar del Plata'`,
-    sql`select string_agg(format('%s: %s a %s', id, cobertura_desde, cobertura_hasta), '; ' order by id) as v
-        from datos.fuentes`,
+/** Primera oración de la nota de la tabla (para el catálogo). */
+const resumen = (nota: string) => (nota.split(/(?<=\.)\s/)[0] ?? "").slice(0, 140);
+
+/** Tablas relevantes para un texto (pregunta + conversación), de más a menos. */
+export function elegirTablas(tablas: TablaEsquema[], texto: string, max = 5): string[] {
+  const palabras = new Set(claves(texto));
+  const puntaje = tablas.map((t) => {
+    let p = 0;
+    if (new RegExp(`\\b${t.nombre}\\b`).test(texto.toLowerCase())) p += 10; // nombrada en el SQL anterior
+    for (const w of palabras) if (t.claves.has(w)) p++;
+    return { t: t.nombre, p };
+  }).filter((x) => x.p > 0).sort((a, b) => b.p - a.p || a.t.localeCompare(b.t));
+  return puntaje.slice(0, max).map((x) => x.t);
+}
+
+/**
+ * Esquema para el prompt. Con texto (pregunta y contexto), detalla solo las
+ * tablas relevantes; si no hay ninguna, detalla las del MVP. Siempre incluye
+ * el catálogo completo de una línea por tabla.
+ */
+export async function describirEsquema(texto = ""): Promise<string> {
+  const { tablas, cobertura } = await cargarTablas();
+  let elegidas = elegirTablas(tablas, texto);
+  if (!elegidas.length) elegidas = tablas.filter((t) => /^(eph_|pesca_puerto_mensual|pesca_especie|clima_diario|clima_normales)/.test(t.nombre)).map((t) => t.nombre);
+  const detalle = tablas.filter((t) => elegidas.includes(t.nombre));
+  const resto = tablas.filter((t) => !elegidas.includes(t.nombre));
+
+  const partes = detalle.map((t) => `TABLA datos.${t.nombre}${t.nota ? ` — ${t.nota}` : ""}\n${t.cols.join("\n")}`);
+  if (resto.length) {
+    partes.push("OTRAS TABLAS (si la pregunta es sobre esto, explorá sus columnas con SELECT * FROM datos.tabla LIMIT 3):\n" +
+      resto.map((t) => `- datos.${t.nombre}: ${resumen(t.nota)}`).join("\n"));
+  }
+
+  // Valores válidos para filtros (evita que la IA invente nombres), solo si van al caso.
+  const sql = db();
+  const usa = (prefijo: string) => elegidas.some((t) => t.startsWith(prefijo));
+  const [areas, puertos, especies] = await Promise.all([
+    usa("eph_") ? sql`select string_agg(distinct area, ' | ' order by area) as v from datos.eph_tasas` : null,
+    usa("pesca_") ? sql`select string_agg(distinct puerto, ' | ' order by puerto) as v from datos.pesca_especie_puerto_anual` : null,
+    usa("pesca_") ? sql`select string_agg(distinct especie, ' | ' order by especie) as v
+        from datos.pesca_especie_puerto_anual where puerto = 'Mar del Plata'` : null,
   ]);
-  partes.push(`VALORES de eph_tasas.area / eph_pobreza.area: ${areas[0]?.v ?? ""}`);
-  partes.push(`VALORES de puerto (pesca): ${puertos[0]?.v ?? ""}`);
-  partes.push(`VALORES de especie en Mar del Plata (pesca_especie_puerto_anual): ${especies[0]?.v ?? ""}`);
-  partes.push(`COBERTURA cargada por fuente: ${cobertura[0]?.v ?? ""}`);
-  const texto = partes.join("\n\n");
-  _esquema = { texto, t: Date.now() };
-  return texto;
+  if (areas) partes.push(`VALORES de eph_tasas.area / eph_pobreza.area: ${areas[0]?.v ?? ""}`);
+  if (puertos) partes.push(`VALORES de puerto (pesca): ${puertos[0]?.v ?? ""}`);
+  if (especies) partes.push(`VALORES de especie en Mar del Plata (pesca_especie_puerto_anual): ${especies[0]?.v ?? ""}`);
+  partes.push(`COBERTURA cargada por fuente: ${cobertura}`);
+  return partes.join("\n\n");
 }
 
 // ---------------------------------------------------------------------------
