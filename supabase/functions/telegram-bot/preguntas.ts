@@ -59,6 +59,7 @@ REGLAS
 - Especies: usar especie ILIKE '%texto%' con la palabra clave (ej. '%langostino%', '%merluza hubbsi%', '%calamar%').
 - Para totales anuales de pesca usar pesca_especie_puerto_anual (sumando especies) o pesca_puerto_mensual (sumando meses). Para especie por mes solo hay datos 2010-2019 en pesca_detalle_2010_2019.
 - Lluvia: solo existen promedios normales 1981-2010 (clima_normales, variable 'Precipitación'). NO hay lluvia diaria ni de un año concreto.
+- En ORDER BY podés usar un alias solo, tal cual (ORDER BY variacion DESC), pero NO dentro de una expresión (abs(variacion), variacion * -1): ahí repetí la expresión completa o calculala antes en un WITH.
 - Devolvé como máximo 200 filas (LIMIT).
 - Si la pregunta pide datos que NO están en estas tablas (turismo, inseguridad, salarios, inflación, precios, lluvia de un día, etc.) o un período fuera de la cobertura, NO inventes ni aproximes con otra cosa: respondé accion "sin_datos" explicando qué falta.
 - Respondé CUALQUIER pregunta que se pueda contestar con estas tablas, aunque no sea típica: rankings, comparaciones, récords, promedios, estacionalidad, o cruces entre fuentes.
