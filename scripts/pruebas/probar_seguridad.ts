@@ -32,10 +32,10 @@ for (const q of [
 // Verificación de números
 const filas = [
   { periodo: "2T2026", area: "Mar del Plata", tasa_desocupacion: 9.9, tasa_actividad: 51.1 },
-  { periodo: "2T2026", area: "Total 31 aglomerados urbanos", tasa_desocupacion: 7.6 },
+  { periodo: "2T2026", area: "Total 31 aglomerados urbanos", tasa_desocupacion: 7.9 },
   { anio: 2025, toneladas: 401297.4 },
 ];
-ok(verificarNumeros("En el segundo trimestre de 2026 la desocupación en Mar del Plata fue de 9,9%, frente a 7,6% del total de 31 aglomerados.", filas).length === 0, "texto con cifras de las filas => verificado");
+ok(verificarNumeros("En el segundo trimestre de 2026 la desocupación en Mar del Plata fue de 9,9%, frente a 7,9% del total de 31 aglomerados.", filas).length === 0, "texto con cifras de las filas => verificado");
 ok(verificarNumeros("Se desembarcaron 401.297,4 toneladas en 2025.", filas).length === 0, "formato argentino con miles");
 ok(verificarNumeros("Se desembarcaron 401.297 toneladas.", filas).length === 0, "redondeo a entero");
 ok(verificarNumeros("La desocupación fue de 10,2%.", filas).join() === "10,2", "cifra inventada => detectada");

@@ -8,7 +8,7 @@
 //  * Tareas de administración (configurar webhook, probar preguntas) requieren
 //    el header x-cargas-token (Vault).
 import { db, secreto } from "../_shared/db.ts";
-import { configuracionIA } from "../_shared/ia.ts";
+import { configuracionIA, listarModelos } from "../_shared/ia.ts";
 import { renderizarGrafico } from "../_shared/grafico.ts";
 import {
   accionEscribiendo, configurarComandos, configurarWebhook, enviarFoto, enviarMensaje, esc, infoWebhook,
@@ -233,6 +233,8 @@ async function administrar(p: any) {
     }
     case "info":
       return { webhook: await infoWebhook(), ia: { ...configuracionIA(), clave: configuracionIA().clave ? "(configurada)" : "(falta)" } };
+    case "modelos":
+      return { modelos: await listarModelos() };
     case "preguntar": {
       const t0 = Date.now();
       const res = await resolver(String(p.pregunta ?? ""), {});
@@ -245,7 +247,7 @@ async function administrar(p: any) {
       };
     }
     default:
-      throw new Error("accion debe ser configurar, info o preguntar");
+      throw new Error("accion debe ser configurar, info, modelos o preguntar");
   }
 }
 

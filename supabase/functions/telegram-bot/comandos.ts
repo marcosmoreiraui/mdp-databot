@@ -3,7 +3,7 @@
 import { db } from "../_shared/db.ts";
 import { ejecutarLectura, type Fila, fmtNum, fuentesDeSQL, pieFuentes, tablaTexto } from "../_shared/consulta.ts";
 import { esc } from "../_shared/telegram.ts";
-import { MESES } from "../_shared/util.ts";
+import { MESES, mesAnio } from "../_shared/util.ts";
 import type { Respuesta } from "./preguntas.ts";
 
 const TOTAL = "Total 31 aglomerados urbanos";
@@ -118,7 +118,7 @@ limit 10`;
     return armar(sql, (f) => {
       const l = [`🎣 <b>Desembarques en el puerto de Mar del Plata</b> (toneladas, todas las especies)`, ``];
       for (const x of f.slice(0, 5)) {
-        l.push(`• ${x.anio}: <b>${fmtNum(x.toneladas, 1)} t</b>${x.anio_completo ? "" : ` (parcial, datos hasta el ${String(x.datos_hasta ?? "").split("-").reverse().join("/")})`}`);
+        l.push(`• ${x.anio}: <b>${fmtNum(x.toneladas, 1)} t</b>${x.anio_completo ? "" : ` (parcial, datos hasta ${mesAnio(x.datos_hasta)})`}`);
       }
       l.push(``, `Para una especie: /pesca langostino, /pesca merluza, /pesca calamar…`);
       return l.join("\n");
@@ -142,7 +142,7 @@ limit 60`;
       const filas = f.filter((x) => x.especie === e);
       l.push(`<b>${esc(e)}</b>`);
       for (const x of filas.slice(0, 4)) {
-        l.push(`• ${x.anio}: ${fmtNum(x.toneladas, 1)} t${x.anio_completo ? "" : ` (parcial, datos hasta el ${String(x.datos_hasta ?? "").split("-").reverse().join("/")})`}`);
+        l.push(`• ${x.anio}: ${fmtNum(x.toneladas, 1)} t${x.anio_completo ? "" : ` (parcial, datos hasta ${mesAnio(x.datos_hasta)})`}`);
       }
     }
     if (especies.length > 4) l.push(`… y ${especies.length - 4} especies más que coinciden. Probá un nombre más preciso.`);

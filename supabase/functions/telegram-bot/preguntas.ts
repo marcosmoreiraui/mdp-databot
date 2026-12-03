@@ -39,11 +39,12 @@ ${esquema}
 REGLAS
 - Un solo SELECT (puede empezar con WITH). Siempre nombres calificados: datos.tabla.
 - Hacé en SQL todos los cálculos que la respuesta necesite (diferencias, variaciones porcentuales, promedios, máximos, rankings, sumas). La redacción posterior no puede calcular nada.
+- En comparaciones (entre años, períodos o lugares) devolvé los DOS valores comparados además de la diferencia o variación.
 - Incluí siempre en el SELECT las columnas que identifican cada dato: periodo / anio / trimestre / semestre / mes / fecha, y area / puerto / especie / estacion, para poder citarlo.
 - Redondeá con round(valor::numeric, 1). Las tasas ya están en %; las diferencias entre tasas son puntos porcentuales.
 - Si no aclaran el lugar, es Mar del Plata (area = 'Mar del Plata', puerto = 'Mar del Plata', estacion = 'MAR DEL PLATA AERO').
 - "El país", "a nivel nacional", "la Argentina" en EPH = area 'Total 31 aglomerados urbanos' (es el total urbano que mide la EPH).
-- "Último dato", "actual", "hoy": ordenar por período descendente y limitar.
+- "Último dato", "actual", "hoy": ordenar por anio DESC, trimestre/semestre DESC y limitar. NUNCA ordenes ni uses max/min sobre la columna periodo: es texto ('4T2025' > '2T2026').
 - Especies: usar especie ILIKE '%texto%' con la palabra clave (ej. '%langostino%', '%merluza hubbsi%', '%calamar%').
 - Para totales anuales de pesca usar pesca_especie_puerto_anual (sumando especies) o pesca_puerto_mensual (sumando meses). Para especie por mes solo hay datos 2010-2019 en pesca_detalle_2010_2019.
 - Lluvia: solo existen promedios normales 1981-2010 (clima_normales, variable 'Precipitación'). NO hay lluvia diaria ni de un año concreto.
@@ -51,7 +52,7 @@ REGLAS
 - Si la pregunta pide datos que NO están en estas tablas (turismo, inseguridad, salarios, inflación, precios, lluvia de un día, etc.) o un período fuera de la cobertura, NO inventes ni aproximes con otra cosa: respondé accion "sin_datos" explicando qué falta.
 - Si la pregunta es ambigua de un modo que cambia el resultado, podés pedir una aclaración breve (accion "aclarar"), pero preferí elegir la interpretación más habitual en periodismo y consultar.
 
-GRÁFICO: proponelo solo si hay una serie temporal o comparación con 3 o más puntos. "x" es la columna del eje horizontal (preferí periodo, anio o fecha ordenados de más viejo a más nuevo: en ese caso ordená el SQL ascendente), "y" las columnas numéricas, "serie" la columna que separa líneas si los datos están en formato largo (ej. area).
+GRÁFICO: proponelo solo si hay una serie temporal o comparación con 3 o más puntos. "x" es la columna del eje horizontal (preferí periodo, anio o fecha ordenados de más viejo a más nuevo: en ese caso ordená el SQL ascendente), "y" las columnas numéricas, "serie" la columna que separa líneas si los datos están en formato largo (ej. area). En series de la EPH incluí la columna periodo en el SELECT y usala como "x".
 
 Respondé SOLO un objeto JSON con una de estas formas:
 {"accion":"consultar","sql":"SELECT ...","grafico":{"tipo":"line|bar","x":"col","y":["col"],"serie":null,"titulo":"...","unidad":"%|t|°C"} o null}
@@ -67,9 +68,24 @@ REGLAS ESTRICTAS
 - Formato argentino: coma decimal y punto de miles (9,9 %; 401.297,4 t).
 - Mencioná el período de cada cifra (ej. "en el segundo trimestre de 2026").
 - Si las filas no alcanzan para responder del todo, decilo con claridad.
-- Si hay notas metodológicas relevantes (dato parcial, cambio de cobertura), mencionalas en una frase.
+- Mencioná una nota metodológica SOLO si se refiere exactamente a las filas mostradas (mismo período o misma área: ej. la del 2T2020 si aparece 2T2020; dato parcial del año en curso). Escribila como una oración natural, sin copiar etiquetas como "Nota metodológica:". No agregues advertencias genéricas ni atribuyas al organismo recomendaciones que no estén en las notas.
+- "Total 31 aglomerados urbanos" es el total urbano que mide la EPH: llamalo así (o "el total de los 31 aglomerados urbanos"), no "total nacional".
+- No describas tendencias ("sostenida", "constante", "siempre", "récord") salvo que las filas lo muestren período por período sin excepciones. Si hubo subas y bajas, decilo y mencioná el pico o el piso con su período.
+- Si hay muchas filas (una serie), NO enumeres cada período: resumí con el primero, el último y, si importa, el máximo o el mínimo. El detalle va en la tabla y el gráfico que se agregan solos.
 - Tono periodístico, claro y neutral. Entre 1 y 5 oraciones. Texto plano, sin markdown, sin listas largas, sin emojis.
 - NO cites la fuente ni la fecha de actualización: se agregan automáticamente al pie.`;
+
+/** Para el gráfico: filas de más vieja a más nueva si hay columnas de tiempo. */
+function cronologico(filas: Fila[]): Fila[] {
+  const c = Object.keys(filas[0] ?? {});
+  const sub = ["trimestre", "semestre", "mes"].find((x) => c.includes(x));
+  const clave = (f: Fila) =>
+    c.includes("fecha") ? String(f.fecha)
+    : c.includes("anio") ? `${f.anio}-${String(sub ? f[sub] : 0).padStart(2, "0")}`
+    : null;
+  if (clave(filas[0] ?? {}) === null) return filas;
+  return [...filas].sort((a, b) => (clave(a)! < clave(b)! ? -1 : clave(a)! > clave(b)! ? 1 : 0));
+}
 
 export async function responderPregunta(pregunta: string): Promise<Respuesta> {
   const esquema = await describirEsquema();
@@ -161,13 +177,20 @@ export async function responderPregunta(pregunta: string): Promise<Respuesta> {
           filas.length > muestra.length ? `, se muestran ${muestra.length}` : ""
         }):\n${JSON.stringify(muestra)}\n\nNOTAS DE LAS FUENTES:\n${notas}`,
       },
-    ], { temperatura: 0.1, maxTokens: 700 });
+    ], { temperatura: 0.1, maxTokens: 1500 });
     modelo = red.modelo;
     const texto = red.texto.trim();
-    const malos = verificarNumeros(texto, filas, [pregunta, notas]);
+    if (red.cortada) throw new Error("la redacción quedó cortada (límite de tokens)");
+    // Nombres fijos con números ("31 aglomerados", "1981-2010") no son cifras:
+    // se quitan antes de verificar, así un "31 %" inventado sigue sin pasar.
+    const sinNombres = texto
+      .replace(/\b31(?=[^\d%]{1,25}aglomerad)/gi, "")
+      .replace(/\b1981\s*[-–]\s*2010\b/g, "");
+    const malos = verificarNumeros(sinNombres, filas, [pregunta, notas]);
     if (malos.length) {
       verificacion = "fallback_tabla";
-      errorRed = `números no verificados: ${malos.join(", ")}`;
+      // Se guarda el texto rechazado para auditar por qué no pasó.
+      errorRed = `números no verificados: ${malos.join(", ")} | texto: ${texto.slice(0, 600)}`;
     } else {
       cuerpo = esc(texto);
     }
@@ -176,9 +199,9 @@ export async function responderPregunta(pregunta: string): Promise<Respuesta> {
     errorRed = String(e);
   }
   if (verificacion === "fallback_tabla") {
-    cuerpo = `Resultado de la consulta (sin redacción automática):\n${tablaTexto(filas)}`;
-  } else if (filas.length > 1 && filas.length <= 25) {
-    cuerpo += `\n${tablaTexto(filas)}`;
+    cuerpo = `Resultado de la consulta (sin redacción automática):\n${tablaTexto(filas, 40)}`;
+  } else if (filas.length > 1 && filas.length <= 40) {
+    cuerpo += `\n${tablaTexto(filas, 40)}`;
   }
 
   const ped = validarGrafico(plan?.grafico, filas);
@@ -186,7 +209,7 @@ export async function responderPregunta(pregunta: string): Promise<Respuesta> {
   return {
     html: `${cuerpo}\n\n${pie}`,
     sql, filas, fuentes: fuentes.map((f) => f.id),
-    grafico: ped ? { pedido: ped, filas, pie: pieTexto } : null,
+    grafico: ped ? { pedido: ped, filas: cronologico(filas), pie: pieTexto } : null,
     verificacion, proveedor, modelo, error: errorRed,
   };
 }

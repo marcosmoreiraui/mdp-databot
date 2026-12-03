@@ -12,12 +12,12 @@
 // respuesta a partir de las filas que devolvió la base.
 
 export interface Mensaje { role: "system" | "user" | "assistant"; content: string }
-export interface RespuestaIA { texto: string; proveedor: string; modelo: string }
+export interface RespuestaIA { texto: string; proveedor: string; modelo: string; cortada: boolean }
 
 const PREDETERMINADOS: Record<string, { base: string; modelos: string[]; claveEnv: string }> = {
   groq: {
     base: "https://api.groq.com/openai/v1",
-    modelos: ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "openai/gpt-oss-20b"],
+    modelos: ["openai/gpt-oss-120b", "openai/gpt-oss-20b"],
     claveEnv: "GROQ_API_KEY",
   },
   openrouter: { base: "https://openrouter.ai/api/v1", modelos: [], claveEnv: "OPENROUTER_API_KEY" },
@@ -44,6 +44,8 @@ export async function completar(
   if (!cfg.modelos.length) throw new Error("Falta IA_MODELOS");
   const errores: string[] = [];
   for (const modelo of cfg.modelos) {
+   // Un reintento por modelo si el proveedor pide esperar (429, cupo por minuto).
+   for (let intento = 0; intento < 2; intento++) {
     try {
       const r = await fetch(`${cfg.base}/chat/completions`, {
         method: "POST",
@@ -54,24 +56,44 @@ export async function completar(
           temperature: op.temperatura ?? 0,
           max_tokens: op.maxTokens ?? 1200,
           ...(op.json ? { response_format: { type: "json_object" } } : {}),
+          // Modelos con razonamiento: poco esfuerzo alcanza y ahorra cupo de tokens.
+          ...(/gpt-oss/.test(modelo) ? { reasoning_effort: "low" } : {}),
         }),
         signal: AbortSignal.timeout(45_000),
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) {
-        errores.push(`${modelo}: HTTP ${r.status} ${j?.error?.message ?? ""}`.slice(0, 300));
+        const msg: string = j?.error?.message ?? "";
+        errores.push(`${modelo}: HTTP ${r.status} ${msg}`.slice(0, 200));
         // 401: clave inválida, no tiene sentido probar otros modelos.
-        if (r.status === 401) break;
-        continue;
+        if (r.status === 401) throw new Error(`La IA rechazó la clave (401). ${msg}`);
+        if (r.status === 429 && intento === 0) {
+          const seg = Number(r.headers.get("retry-after") ?? msg.match(/try again in ([\d.]+)s/)?.[1] ?? 5);
+          if (seg <= 20) { await new Promise((res) => setTimeout(res, Math.ceil(seg * 1000) + 300)); continue; }
+        }
+        break; // probar el siguiente modelo
       }
       const texto: string = j?.choices?.[0]?.message?.content ?? "";
-      if (!texto.trim()) { errores.push(`${modelo}: respuesta vacía`); continue; }
-      return { texto, proveedor: cfg.proveedor, modelo };
+      if (!texto.trim()) { errores.push(`${modelo}: respuesta vacía`); break; }
+      // "length": se cortó por max_tokens; quien llama decide qué hacer.
+      const cortada = j?.choices?.[0]?.finish_reason === "length";
+      return { texto, proveedor: cfg.proveedor, modelo, cortada };
     } catch (e) {
-      errores.push(`${modelo}: ${String(e)}`.slice(0, 300));
+      if (String(e).includes("401")) throw e;
+      errores.push(`${modelo}: ${String(e)}`.slice(0, 200));
+      break;
     }
+   }
   }
   throw new Error(`La IA no respondió. ${errores.join(" | ")}`);
+}
+
+/** Modelos que ofrece el proveedor (para elegir IA_MODELOS). */
+export async function listarModelos(): Promise<string[]> {
+  const cfg = configuracionIA();
+  const r = await fetch(`${cfg.base}/models`, { headers: { Authorization: `Bearer ${cfg.clave}` }, signal: AbortSignal.timeout(20_000) });
+  const j = await r.json().catch(() => ({}));
+  return (j?.data ?? []).map((m: { id: string }) => m.id).sort();
 }
 
 /** Extrae el primer objeto JSON de un texto (por si el modelo agrega texto alrededor). */

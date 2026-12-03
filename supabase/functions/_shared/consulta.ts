@@ -3,6 +3,7 @@
 // cifra sale de acá (de la base), nunca de la IA.
 import { db } from "./db.ts";
 import { esc } from "./telegram.ts";
+import { mesAnio } from "./util.ts";
 
 export type Fila = Record<string, unknown>;
 export const MAX_FILAS = 500;
@@ -41,6 +42,11 @@ export function validarSQL(entrada: string): { ok: true; sql: string } | { ok: f
   if (FUNCIONES_PROHIBIDAS.test(s)) return { ok: false, motivo: "función no permitida" };
   if (SCHEMAS_PROHIBIDOS.test(s)) return { ok: false, motivo: "solo se puede consultar el esquema datos" };
   if (/\bcargas\b/.test(s)) return { ok: false, motivo: "tabla interna" };
+  // "periodo" es texto ('4T2025' > '2T2026' alfabéticamente): ordenar o sacar
+  // máximos por esa columna da el período equivocado.
+  if (/\border\s+by[^)]*?\bperiodo\b/.test(s) || /\b(max|min)\s*\(\s*(\w+\.)?periodo\s*\)/.test(s)) {
+    return { ok: false, motivo: "periodo es texto y se ordena mal; ordená por anio y trimestre/semestre (o mes)" };
+  }
   return { ok: true, sql: q };
 }
 
@@ -62,19 +68,29 @@ export async function ejecutarLectura(q: string): Promise<{ filas: Fila[]; trunc
   return { filas: normalizar(filas.slice(0, MAX_FILAS)), truncado };
 }
 
+/** Decimales con que la base devolvió cada numeric (2.0 => 1), para mostrar "2,0" y no "2". */
+const escalas = new WeakMap<Fila, Record<string, number>>();
+
 /** Convierte Date, bigint y numeric (que llega como texto) a tipos simples. */
 function normalizar(filas: Fila[]): Fila[] {
   return filas.map((f) => {
     const o: Fila = {};
+    const esc: Record<string, number> = {};
     for (const [k, v] of Object.entries(f)) {
       if (v instanceof Date) o[k] = v.toISOString().slice(0, 10);
       else if (typeof v === "bigint") o[k] = Number(v);
-      else if (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v) && v.length < 20) o[k] = Number(v);
-      else o[k] = v;
+      else if (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v) && v.length < 20) {
+        o[k] = Number(v);
+        esc[k] = (v.split(".")[1] ?? "").length;
+      } else o[k] = v;
     }
+    escalas.set(o, esc);
     return o;
   });
 }
+
+const decimalesDe = (f: Fila, c: string) =>
+  Math.max(escalas.get(f)?.[c] ?? 0, typeof f[c] === "number" ? (String(f[c]).split(".")[1] ?? "").length : 0);
 
 // ---------------------------------------------------------------------------
 // Descripción del esquema para la IA (desde los COMMENT de la base).
@@ -195,7 +211,7 @@ export function tablaTexto(filas: Fila[], max = 25): string {
   const parte = filas.slice(0, max);
   // Mismos decimales en toda la columna (6,0 y no 6 al lado de 9,9).
   const decimales = cols.map((c) =>
-    Math.max(0, ...parte.map((f) => (typeof f[c] === "number" ? (String(f[c]).split(".")[1] ?? "").length : 0)))
+    Math.max(0, ...parte.map((f) => (typeof f[c] === "number" ? decimalesDe(f, c) : 0)))
   );
   const celdas = parte.map((f) =>
     cols.map((c, i) => (esAnio(c) && typeof f[c] === "number" ? String(f[c]) : fmtNum(f[c], typeof f[c] === "number" ? Math.min(3, decimales[i]) : undefined)))
@@ -257,6 +273,12 @@ export function periodoDeFilas(filas: Fila[]): string | null {
     const r = rango(filas.map((f) => String(f.fecha ?? "")), (x) => x);
     return r?.replace(/(\d{4})-(\d{2})-(\d{2})/g, "$3/$2/$1") ?? null;
   }
+  for (const [col, letra] of [["trimestre", "T"], ["semestre", "S"]] as const) {
+    if (cols.includes("anio") && cols.includes(col)) {
+      const r = rango(filas.map((f) => `${f[col]}${letra}${f.anio}`), (x) => ordenPeriodo(x) || x);
+      return r ? r.split(/ (a|y) /).map((x) => (x === "a" || x === "y" ? ` ${x} ` : humano(x))).join("") : null;
+    }
+  }
   if (cols.includes("anio") && cols.includes("mes")) {
     const r = rango(
       filas.map((f) => `${f.anio}-${String(f.mes).padStart(2, "0")}`),
@@ -279,8 +301,13 @@ export function pieFuentes(fuentes: Fuente[], filas: Fila[]): string {
   const act = fuentes.map((f) => f.ultima_actualizacion).filter(Boolean);
   if (act.length) lineas.push(`🔄 <b>Última actualización:</b> ${esc([...new Set(act)].join(", "))}`);
   if (fuentes.some((f) => f.id === "magyp_desembarques")) {
-    const corte = fuentes.find((f) => f.id === "magyp_desembarques")?.cobertura_hasta;
-    lineas.push(`⚠️ Pesca: el año en curso es parcial${corte ? ` (cifras al ${corte.split("-").reverse().join("/")})` : ""} y sujeto a revisión.`);
+    // Solo si las filas incluyen el año en curso (o no se sabe de qué año son).
+    const anioActual = new Date(Date.now() - 3 * 3600_000).getUTCFullYear();
+    const anios = filas.map((f) => f.anio).filter((a) => typeof a === "number");
+    if (!anios.length || anios.includes(anioActual)) {
+      const corte = fuentes.find((f) => f.id === "magyp_desembarques")?.cobertura_hasta;
+      lineas.push(`⚠️ Pesca: ${anioActual} es parcial${corte ? ` (datos hasta ${mesAnio(corte)}, mes incompleto)` : ""} y sujeto a revisión.`);
+    }
   }
   return lineas.join("\n");
 }

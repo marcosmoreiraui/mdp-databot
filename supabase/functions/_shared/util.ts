@@ -71,3 +71,9 @@ export const MESES = [
   "enero", "febrero", "marzo", "abril", "mayo", "junio",
   "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
 ];
+
+/** "2026-12-01" => "diciembre de 2026" (para cortes mensuales de datos). */
+export function mesAnio(fecha: unknown): string {
+  const m = String(fecha ?? "").match(/^(\d{4})-(\d{2})/);
+  return m ? `${MESES[Number(m[2]) - 1]} de ${m[1]}` : String(fecha ?? "");
+}
