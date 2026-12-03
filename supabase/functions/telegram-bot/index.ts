@@ -15,7 +15,7 @@ import {
   responderCallback,
 } from "../_shared/telegram.ts";
 import { AYUDA, alternarAlertas, clima, desempleo, listarFuentes, pesca, pobreza } from "./comandos.ts";
-import { type Respuesta, responderPregunta } from "./preguntas.ts";
+import { type Respuesta, responderPregunta, type Turno } from "./preguntas.ts";
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 
@@ -83,12 +83,13 @@ async function registrar(x: Registro): Promise<number | null> {
   try {
     const res = await db()`
       insert into bot.consultas (telegram_user_id, chat_id, tipo, pregunta, sql, filas, resultado, respuesta,
-        fuentes, proveedor_ia, modelo_ia, verificacion, error, duracion_ms, grafico)
+        fuentes, proveedor_ia, modelo_ia, verificacion, error, duracion_ms, grafico, pregunta_interpretada, sugerencias)
       values (${x.telegramUserId ?? null}, ${x.chatId ?? null}, ${x.tipo}, ${x.pregunta.slice(0, 2000)},
         ${x.r?.sql ?? null}, ${x.r ? x.r.filas.length : null},
         ${x.r ? db().json(x.r.filas.slice(0, 100) as never) : null}, ${x.r?.html ?? null},
         ${x.r?.fuentes ?? null}, ${x.r?.proveedor ?? null}, ${x.r?.modelo ?? null}, ${x.r?.verificacion ?? null},
-        ${x.error ?? x.r?.error ?? null}, ${x.duracionMs ?? null}, ${x.grafico ?? false})
+        ${x.error ?? x.r?.error ?? null}, ${x.duracionMs ?? null}, ${x.grafico ?? false},
+        ${x.r?.interpretada ?? null}, ${x.r?.sugerencias?.length ? x.r.sugerencias : null})
       returning id`;
     return res[0].id;
   } catch (e) {
@@ -98,9 +99,35 @@ async function registrar(x: Registro): Promise<number | null> {
 }
 
 // ---------------------------------------------------------------------------
+// Conversación: últimas preguntas del chat (45 min, hasta el último /nuevo).
+// ---------------------------------------------------------------------------
+const MINUTOS_CONTEXTO = 45;
+
+async function historial(chatId: number | undefined): Promise<Turno[]> {
+  if (chatId === undefined) return [];
+  const r = await db()`
+    select pregunta, pregunta_interpretada, sql, filas, verificacion, resultado
+    from bot.consultas
+    where chat_id = ${chatId}
+      and creado_en > now() - make_interval(mins => ${MINUTOS_CONTEXTO})
+      and id > coalesce((select max(id) from bot.consultas where chat_id = ${chatId} and tipo = 'reinicio'), 0)
+      and tipo in ('libre', 'prueba', 'comando')
+    order by id desc
+    limit 3`;
+  return r.reverse().map((t) => ({
+    pregunta: String(t.pregunta),
+    interpretada: t.pregunta_interpretada ?? null,
+    sql: t.sql ?? null,
+    resumen: t.sql
+      ? `${t.filas ?? 0} filas; primeras: ${JSON.stringify((t.resultado ?? []).slice(0, 3)).slice(0, 350)}`
+      : `sin consulta (${t.verificacion ?? "?"})`,
+  }));
+}
+
+// ---------------------------------------------------------------------------
 // Respuestas
 // ---------------------------------------------------------------------------
-async function resolver(texto: string, u: { telegramUserId?: number }): Promise<{ r: Respuesta; tipo: string } | { simple: string }> {
+async function resolver(texto: string, u: { telegramUserId?: number; chatId?: number }): Promise<{ r: Respuesta; tipo: string } | { simple: string }> {
   const t = texto.trim();
   const m = t.match(/^\/(\w+)(?:@\w+)?\s*([\s\S]*)$/);
   if (m) {
@@ -121,6 +148,10 @@ async function resolver(texto: string, u: { telegramUserId?: number }): Promise<
         return { r: await clima(), tipo: "comando" };
       case "fuentes":
         return { r: await listarFuentes(), tipo: "comando" };
+      case "nuevo":
+      case "reiniciar":
+        await registrar({ tipo: "reinicio", telegramUserId: u.telegramUserId, chatId: u.chatId, pregunta: "/nuevo" });
+        return { simple: "🧹 Listo, empezamos de cero: olvido las preguntas anteriores de esta charla." };
       case "alertas":
         if (!u.telegramUserId) return { simple: "Solo disponible en Telegram." };
         return { simple: await alternarAlertas(u.telegramUserId) };
@@ -137,7 +168,7 @@ async function resolver(texto: string, u: { telegramUserId?: number }): Promise<
   }
   if (t.length < 3) return { simple: "Escribí una pregunta. Ejemplos en /ayuda." };
   if (t.length > 600) return { simple: "La pregunta es muy larga: resumila en una o dos oraciones." };
-  return { r: await responderPregunta(t), tipo: "libre" };
+  return { r: await responderPregunta(t, await historial(u.chatId)), tipo: "libre" };
 }
 
 // deno-lint-ignore no-explicit-any
@@ -162,11 +193,25 @@ async function procesarMensaje(msg: any) {
     await enviarMensaje(chatId, "Por ahora solo entiendo texto. Escribí tu pregunta.");
     return;
   }
+  await responderTexto(chatId, from, texto, msg.message_id);
+}
+
+/** Teclado de la respuesta: una fila por sugerencia y el botón de SQL. */
+function tecladoRespuesta(r: Respuesta, id: number | null) {
+  if (!id) return undefined;
+  const filas: { text: string; callback_data: string }[][] = (r.sugerencias ?? []).map((s, i) => [
+    { text: `💬 ${s}`, callback_data: `sug:${id}:${i}` },
+  ]);
+  if (r.sql) filas.push([{ text: "🔎 Ver SQL", callback_data: `sql:${id}` }]);
+  return filas.length ? { inline_keyboard: filas } : undefined;
+}
+
+async function responderTexto(chatId: number, from: number, texto: string, responderA?: number) {
   await accionEscribiendo(chatId);
   const t0 = Date.now();
   let res;
   try {
-    res = await resolver(texto, { telegramUserId: from });
+    res = await resolver(texto, { telegramUserId: from, chatId });
   } catch (e) {
     console.error(e);
     await registrar({ tipo: "error", telegramUserId: from, chatId, pregunta: texto, error: String(e), duracionMs: Date.now() - t0 });
@@ -174,13 +219,14 @@ async function procesarMensaje(msg: any) {
     return;
   }
   if ("simple" in res) {
-    await enviarMensaje(chatId, res.simple, { html: true, responderA: msg.message_id });
+    await enviarMensaje(chatId, res.simple, { html: true, responderA });
     return;
   }
   const { r, tipo } = res;
   const id = await registrar({ tipo, telegramUserId: from, chatId, pregunta: texto, r, duracionMs: Date.now() - t0, grafico: !!r.grafico });
-  const teclado = r.sql && id ? { inline_keyboard: [[{ text: "🔎 Ver SQL", callback_data: `sql:${id}` }]] } : undefined;
-  await enviarMensaje(chatId, r.html, { html: true, teclado, responderA: msg.message_id });
+  const interpretada = r.interpretada && r.interpretada.trim() !== texto.trim()
+    ? `<i>Entendí: ${esc(r.interpretada)}</i>\n\n` : "";
+  await enviarMensaje(chatId, interpretada + r.html, { html: true, teclado: tecladoRespuesta(r, id), responderA });
   if (r.grafico) {
     try {
       await accionEscribiendo(chatId, "upload_photo");
@@ -194,7 +240,18 @@ async function procesarMensaje(msg: any) {
 
 // deno-lint-ignore no-explicit-any
 async function procesarCallback(cb: any) {
-  const [accion, id] = String(cb.data ?? "").split(":");
+  const [accion, id, n] = String(cb.data ?? "").split(":");
+  if (accion === "sug") {
+    await responderCallback(cb.id);
+    const chatId = cb.message?.chat?.id as number;
+    if (!(await usuarioPorTelegram(cb.from.id))) return;
+    const q = await db()`select sugerencias from bot.consultas where id = ${Number(id)} and chat_id = ${chatId}`;
+    const pregunta: string | undefined = q[0]?.sugerencias?.[Number(n)];
+    if (!pregunta) return;
+    await enviarMensaje(chatId, `💬 <b>${esc(pregunta)}</b>`, { html: true });
+    await responderTexto(chatId, cb.from.id, pregunta);
+    return;
+  }
   if (accion === "sql") {
     const q = await db()`
       select sql from bot.consultas where id = ${Number(id)} and telegram_user_id = ${cb.from.id}`;
@@ -236,12 +293,16 @@ async function administrar(p: any) {
     case "modelos":
       return { modelos: await listarModelos() };
     case "preguntar": {
+      // "sesion" (opcional) simula un chat: las pruebas con la misma sesión
+      // comparten contexto, como una conversación real. Se guarda en chat_id negativo.
+      const chatId = p.sesion ? -Math.abs(Number(p.sesion)) : undefined;
       const t0 = Date.now();
-      const res = await resolver(String(p.pregunta ?? ""), {});
+      const res = await resolver(String(p.pregunta ?? ""), { chatId });
       if ("simple" in res) return { html: res.simple };
-      const id = await registrar({ tipo: "prueba", pregunta: String(p.pregunta), r: res.r, duracionMs: Date.now() - t0, grafico: !!res.r.grafico });
+      const id = await registrar({ tipo: "prueba", chatId, pregunta: String(p.pregunta), r: res.r, duracionMs: Date.now() - t0, grafico: !!res.r.grafico });
       return {
         consulta_id: id, verificacion: res.r.verificacion, modelo: res.r.modelo, error: res.r.error,
+        interpretada: res.r.interpretada, sugerencias: res.r.sugerencias,
         sql: res.r.sql, filas: res.r.filas.length, html: res.r.html, grafico: res.r.grafico?.pedido ?? null,
         ms: Date.now() - t0,
       };

@@ -59,5 +59,7 @@ console.log(tablaTexto(filas.slice(0, 2)));
   ok(validarGrafico({ tipo: "line", x: "anio", y: ["t"], titulo: "x" }, [...filas, { anio: 2025, t: 1, d: 1 }]) === null, "gráfico: rechaza x repetida");
 }
 
+ok(periodoDeFilas([{ especie: "Langostino", toneladas_2024: 12170.2, toneladas_2025: 8648.5 }]) === "2024 y 2025", "período: años en nombres de columnas");
+
 if (fallas) { console.error(`${fallas} pruebas fallaron`); Deno.exit(1); }
 console.log("Todas las pruebas pasaron.");

@@ -287,10 +287,13 @@ export function periodoDeFilas(filas: Fila[]): string | null {
     return r?.replace(/(\d{4})-(\d{2})/g, "$2/$1") ?? null;
   }
   if (cols.includes("anio")) return rango(filas.map((f) => String(f.anio ?? "")), (x) => x);
+  // Años en nombres de columnas (toneladas_2024, toneladas_2025).
+  const enColumnas = cols.map((c) => c.match(/(?:^|_)((?:19|20)\d\d)(?:_|$)/)?.[1]).filter(Boolean) as string[];
+  if (enColumnas.length) return rango(enColumnas, (x) => x);
   return null;
 }
 
-export function pieFuentes(fuentes: Fuente[], filas: Fila[]): string {
+export function pieFuentes(fuentes: Fuente[], filas: Fila[], sql?: string): string {
   const lineas: string[] = [];
   for (const f of fuentes) {
     lineas.push(`📚 <b>Fuente:</b> ${esc(f.organismo)} — <a href="${esc(f.url)}">${esc(f.nombre)}</a>`);
@@ -307,7 +310,10 @@ export function pieFuentes(fuentes: Fuente[], filas: Fila[]): string {
     // Solo si las filas incluyen el año en curso (o no se sabe de qué año son).
     const anioActual = new Date(Date.now() - 3 * 3600_000).getUTCFullYear();
     const anios = filas.map((f) => f.anio).filter((a) => typeof a === "number");
-    if (!anios.length || anios.includes(anioActual)) {
+    // Sin columna anio: se mira si la consulta filtra años y si incluye el actual.
+    const aniosSQL = (sql?.match(/\b(19|20)\d\d\b/g) ?? []).map(Number);
+    const incluyeActual = anios.length ? anios.includes(anioActual) : !aniosSQL.length || aniosSQL.includes(anioActual);
+    if (incluyeActual) {
       const corte = fuentes.find((f) => f.id === "magyp_desembarques")?.cobertura_hasta;
       lineas.push(`⚠️ Pesca: ${anioActual} es parcial${corte ? ` (datos hasta ${mesAnio(corte)}, mes incompleto)` : ""} y sujeto a revisión.`);
     }

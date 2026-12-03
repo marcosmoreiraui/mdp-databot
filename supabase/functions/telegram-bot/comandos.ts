@@ -227,7 +227,7 @@ Preguntá en castellano, por ejemplo:
 • ¿Cuál fue el día más caluroso del último año en Mar del Plata?
 • ¿Hay relación entre lo que se pesca y el desempleo en la ciudad desde 2018?
 
-No hace falta usar comandos ni frases fijas: podés preguntar cualquier cosa y cruzar fuentes. Si el dato no está en la base, te lo dice.
+No hace falta usar comandos ni frases fijas: preguntá como le preguntarías a un colega, cruzá fuentes o pedí ideas («no sé qué buscar sobre el puerto»). El bot recuerda tus últimas preguntas, así que podés repreguntar («¿y en Bahía Blanca?», «¿y el año anterior?»), y te ofrece botones 💬 para seguir. Si el dato no está en la base, te lo dice.
 
 <b>Comandos</b>
 /desempleo — desocupación MdP vs. país (EPH-INDEC)
@@ -237,6 +237,7 @@ No hace falta usar comandos ni frases fijas: podés preguntar cualquier cosa y c
 /fuentes — qué datos hay, de cuándo y de dónde
 /sql — la consulta SQL de tu última respuesta
 /alertas — activar/desactivar avisos de datos nuevos
+/nuevo — empezar una charla de cero (olvida el contexto)
 
 <b>Cómo trabaja</b>: las cifras salen siempre de la base, nunca de la IA. Cada respuesta trae fuente, período y fecha de actualización, y el botón «Ver SQL» muestra la consulta exacta. Si un dato no está, el bot lo dice: no estima.`;
 

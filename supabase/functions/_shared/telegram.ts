@@ -88,6 +88,7 @@ export async function configurarComandos() {
       { command: "clima", description: "Temperaturas recientes y normales (SMN)" },
       { command: "fuentes", description: "Fuentes, cobertura y última actualización" },
       { command: "sql", description: "Ver la consulta SQL de la última respuesta" },
+      { command: "nuevo", description: "Empezar de cero (olvida las preguntas anteriores)" },
       { command: "alertas", description: "Activar o desactivar avisos de datos nuevos" },
       { command: "ayuda", description: "Cómo usar el bot" },
     ],

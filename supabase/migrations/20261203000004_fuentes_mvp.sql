@@ -28,7 +28,7 @@ insert into datos.fuentes (id, grupo, nombre, organismo, url, licencia, descripc
  'Datos públicos del Estado nacional (el mismo dataset en datos.magyp.gob.ar se publica bajo CC BY 4.0). Citar al Ministerio.',
  'Desembarques en toneladas por especie y puerto (anual, desde 2014) y por puerto y mes (desde 2015). Las cifras del año en curso son parciales y el Ministerio aclara que están sujetas a modificaciones.',
  array['pesca_especie_puerto_anual','pesca_puerto_mensual'], 'Mensual/continua (se recarga semanalmente el año en curso y el anterior)',
- 'Las cifras se revisan: un mismo año puede cambiar levemente entre consultas. No hay desglose especie×mes por puerto en estas tablas.'),
+ 'El organismo revisa sus tablas: las cifras de los años más recientes pueden cambiar levemente entre una publicación y la siguiente. No hay desglose especie×mes por puerto en estas tablas.'),
 ('magyp_desembarques_csv', 'Pesca',
  'Desembarques de capturas marítimas 2010-2019 (catálogo de datos abiertos)',
  'Secretaría de Agricultura, Ganadería y Pesca',
