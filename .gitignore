@@ -1,0 +1,8 @@
+.env
+.env.*
+supabase/.temp/
+supabase/.branches/
+__pycache__/
+*.pyc
+.DS_Store
+node_modules/
