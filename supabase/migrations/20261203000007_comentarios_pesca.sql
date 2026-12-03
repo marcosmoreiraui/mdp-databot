@@ -1,0 +1,5 @@
+-- Aclaraciones para la IA: el total anual oficial de un puerto es la suma de
+-- pesca_puerto_mensual (coincide con el "Total" que publica el Ministerio); la
+-- suma por especie puede diferir en décimas por redondeo de cada especie.
+comment on table datos.pesca_especie_puerto_anual is 'Desembarques de capturas marítimas por especie y puerto, total ANUAL en toneladas (2014 en adelante). Fuente oficial vigente del Ministerio; usar esta tabla para cifras anuales POR ESPECIE. Para el TOTAL anual de un puerto (todas las especies) usar la suma de pesca_puerto_mensual, que coincide con el total oficial (la suma de especies puede diferir en décimas por redondeo). El año en curso es parcial (anio_completo = false; periodo_hasta = fecha de corte). No hay desglose mensual por especie y puerto desde 2020.';
+comment on table datos.pesca_puerto_mensual is 'Desembarques TOTALES (todas las especies) por puerto y mes, en toneladas (2015 en adelante). Fuente oficial vigente del Ministerio. Para totales mensuales o anuales de un puerto usar esta tabla (la suma de los 12 meses es el total anual oficial). El año en curso es parcial.';

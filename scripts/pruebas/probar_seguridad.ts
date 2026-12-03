@@ -1,0 +1,50 @@
+// Pruebas de las defensas del bot que no requieren base ni IA:
+//   deno run -A scripts/pruebas/probar_seguridad.ts
+import { tablaTexto, validarSQL, verificarNumeros, periodoDeFilas } from "../../supabase/functions/_shared/consulta.ts";
+
+let fallas = 0;
+const ok = (cond: boolean, msg: string) => { console.log(cond ? "✔" : "✘", msg); if (!cond) fallas++; };
+
+// SQL permitido
+for (const q of [
+  "select periodo, tasa_desocupacion from datos.eph_tasas where area = 'Mar del Plata' order by anio desc limit 1;",
+  "with x as (select * from datos.eph_pobreza) select * from x",
+  "select * from datos.pesca_especie_puerto_anual where especie ilike '%update%'", // palabra dentro de un literal
+  "-- comentario\nselect 1",
+]) ok(validarSQL(q).ok, `permitido: ${q.slice(0, 60)}`);
+
+// SQL rechazado
+for (const q of [
+  "delete from datos.eph_tasas",
+  "select 1; drop table datos.eph_tasas",
+  "update datos.eph_tasas set tasa_empleo = 0",
+  "select * from bot.usuarios",
+  "select * from vault.decrypted_secrets",
+  "select * from datos.cargas",
+  "select pg_sleep(10)",
+  "select set_config('role','postgres',false)",
+  "with x as (delete from datos.eph_tasas returning *) select * from x",
+  "select * into datos.copia from datos.eph_tasas",
+  "copy datos.eph_tasas to stdout",
+  "select * from pg_catalog.pg_roles",
+]) ok(!validarSQL(q).ok, `rechazado: ${q.slice(0, 60)}`);
+
+// Verificación de números
+const filas = [
+  { periodo: "2T2026", area: "Mar del Plata", tasa_desocupacion: 9.9, tasa_actividad: 51.1 },
+  { periodo: "2T2026", area: "Total 31 aglomerados urbanos", tasa_desocupacion: 7.6 },
+  { anio: 2025, toneladas: 401297.4 },
+];
+ok(verificarNumeros("En el segundo trimestre de 2026 la desocupación en Mar del Plata fue de 9,9%, frente a 7,6% del total de 31 aglomerados.", filas).length === 0, "texto con cifras de las filas => verificado");
+ok(verificarNumeros("Se desembarcaron 401.297,4 toneladas en 2025.", filas).length === 0, "formato argentino con miles");
+ok(verificarNumeros("Se desembarcaron 401.297 toneladas.", filas).length === 0, "redondeo a entero");
+ok(verificarNumeros("La desocupación fue de 10,2%.", filas).join() === "10,2", "cifra inventada => detectada");
+ok(verificarNumeros("La diferencia es de 2,3 puntos.", filas).join() === "2,3", "cálculo no hecho por la base => detectado");
+
+// Período de las filas
+ok(periodoDeFilas([{ periodo: "1T2024" }, { periodo: "2T2026" }, { periodo: "4T2025" }]) === "1.º trim. 2024 a 2.º trim. 2026", "período trimestral");
+ok(periodoDeFilas([{ fecha: "2026-11-30" }, { fecha: "2026-12-02" }]) === "30/11/2026 y 02/12/2026", "período por fecha");
+console.log(tablaTexto(filas.slice(0, 2)));
+
+if (fallas) { console.error(`${fallas} pruebas fallaron`); Deno.exit(1); }
+console.log("Todas las pruebas pasaron.");
