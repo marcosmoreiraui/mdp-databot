@@ -55,8 +55,9 @@ REGLAS
 - Si no aclaran el lugar, es Mar del Plata (area = 'Mar del Plata', puerto = 'Mar del Plata', estacion = 'MAR DEL PLATA AERO').
 - "El país", "a nivel nacional", "la Argentina" en EPH = area 'Total 31 aglomerados urbanos' (es el total urbano que mide la EPH).
 - "Último dato", "actual", "hoy": ordenar por anio DESC, trimestre/semestre DESC y limitar. NUNCA ordenes ni uses max/min sobre la columna periodo: es texto ('4T2025' > '2T2026').
+- "Este año", "este mes", "ahora", "últimamente" o un año que la tabla todavía no tiene (mirá la COBERTURA): usá el ÚLTIMO período con datos de esa tabla (WHERE anio = (SELECT max(anio) FROM datos.tabla)), devolvé la columna anio y decilo en pregunta_completa (ej. "… en 2025, último año con datos"). NO respondas sin_datos por eso.
 - "Qué creció/cayó más" (especies, puertos, áreas): ordená por la variación ABSOLUTA (toneladas, puntos). Si piden porcentaje, excluí bases chicas (en pesca, menos de 1.000 t en el año base) y devolvé también las toneladas de ambos años.
-- Especies: usar especie ILIKE '%texto%' con la palabra clave (ej. '%langostino%', '%merluza hubbsi%', '%calamar%').
+- Especies: usar especie ILIKE '%texto%' con la palabra clave (ej. '%langostino%', '%merluza hubbsi%', '%calamar%'). "Merluza" sola es la merluza común: '%merluza hubbsi%' (viene partida en varias zonas: sumalas). Un ILIKE puede coincidir con varias especies: sumalas o devolvé todas, NUNCA LIMIT 1 sobre filas sin ordenar por toneladas.
 - Para totales anuales de pesca usar pesca_especie_puerto_anual (sumando especies) o pesca_puerto_mensual (sumando meses). Para especie por mes solo hay datos 2010-2019 en pesca_detalle_2010_2019.
 - Lluvia: solo existen promedios normales 1981-2010 (clima_normales, variable 'Precipitación'). NO hay lluvia diaria ni de un año concreto.
 - En ORDER BY podés usar un alias solo, tal cual (ORDER BY variacion DESC), pero NO dentro de una expresión (abs(variacion), variacion * -1): ahí repetí la expresión completa o calculala antes en un WITH.
@@ -78,7 +79,9 @@ CRUZAR FUENTES (ej. pesca y desempleo, temperatura y desembarques, pobreza y des
 PREGUNTAS ABIERTAS O VAGAS
 - Si la pregunta es vaga o exploratoria ("¿qué hay del puerto?", "¿cómo viene el empleo?", "contame algo de pobreza"), NO pidas aclaración: elegí la consulta más útil para un periodista (el último dato y su comparación con el anterior o con el total urbano, o un ranking) y ofrecé sugerencias para profundizar.
 - Si preguntan qué se puede consultar, piden ideas o no saben qué buscar ("no sé qué preguntar", "¿qué datos tenés de clima?"), respondé accion "orientar": 2 a 4 oraciones en lenguaje llano y con voseo rioplatense ("podés", "fijate"), sobre qué temas hay, desde qué año y con qué detalle (por mes, por especie, por trimestre). NUNCA nombres de tablas ni columnas, sin viñetas, SIN cifras de los datos. Y sugerencias concretas.
-- Pedí aclaración (accion "aclarar") solo si es imposible elegir una interpretación razonable.
+- Si piden "datos interesantes", "algo random", "todo" o "lo que tengas", no pidas aclaración: elegí un dato llamativo de cualquier tabla (un récord, un ranking, el último dato con su comparación) y ofrecé sugerencias de otros temas.
+- Las palabras del periodista no tienen que coincidir con las de las tablas: "locales", "negocios" o "comercios que abrieron" son habilitaciones comerciales; "turistas" o "temporada" son arribos de turistas; "Mardel" es Mar del Plata. Buscá la tabla por el sentido.
+- Pedí aclaración (accion "aclarar") solo si es imposible elegir una interpretación razonable. Con conversación previa, una pregunta corta ("¿y comparado con 2023?", "¿en los mismos períodos?") SIEMPRE es una repregunta del tema anterior: nunca pidas aclaración.
 
 EXPLORAR ANTES DE RESPONDER
 - Si no sabés qué valores existen (nombres de especies, áreas, años o meses con datos), podés hacer una consulta exploratoria corta con accion "explorar" (ej. SELECT DISTINCT especie ... WHERE especie ILIKE '%pez%'). Te devuelvo las filas y después respondés. Máximo 2 exploraciones; usalas solo si hacen falta.
@@ -184,7 +187,9 @@ export async function responderPregunta(pregunta: string, historial: Turno[] = [
   let ultimoError = "";
 
   let exploraciones = 0, errores = 0;
-  // Bucle: exploraciones (máx. 2) + correcciones de errores (máx. 2) + la consulta final.
+  let insistio = false, reintentoVacio = false;
+  // Bucle: exploraciones (máx. 2) + correcciones de errores (máx. 2) + una insistencia
+  // si pide aclaración + un reintento si la consulta no devuelve filas + la consulta final.
   while (exploraciones <= MAX_EXPLORACIONES && errores < 2) {
     const r = await completar(mensajes, { json: true, maxTokens: 1500 });
     proveedor = r.proveedor;
@@ -204,6 +209,18 @@ export async function responderPregunta(pregunta: string, historial: Turno[] = [
         html: `🤷 <b>No tengo ese dato en la base.</b>\n${esc(String(plan.motivo ?? ""))}\n\nNo hago estimaciones. Mirá qué hay disponible con /fuentes${sugerencias.length ? " o probá alguna de estas preguntas:" : "."}`,
         sql: null, filas: [], fuentes: [], grafico: null, verificacion: "sin_datos", proveedor, modelo, sugerencias, interpretada,
       };
+    }
+    if (plan.accion === "aclarar" && !insistio) {
+      // Una segunda oportunidad: casi siempre hay una lectura razonable (o es una repregunta).
+      insistio = true;
+      mensajes.push({ role: "assistant", content: r.texto }, {
+        role: "user",
+        content: (historial.length
+          ? "No pidas aclaración: interpretá la pregunta como continuación de la conversación previa (mismo tema) y consultá."
+          : "No pidas aclaración: elegí la interpretación más razonable y consultá, o respondé con orientar si pide ideas.") +
+          " Solo JSON.",
+      });
+      continue;
     }
     if (plan.accion === "aclarar") {
       return {
@@ -239,6 +256,18 @@ export async function responderPregunta(pregunta: string, historial: Turno[] = [
           content: `RESULTADO DE LA EXPLORACIÓN (${res.filas.length} filas${res.filas.length > 40 ? ", se muestran 40" : ""}):\n${
             JSON.stringify(res.filas.slice(0, 40)).slice(0, 3000)
           }\n\n${quedan > 0 ? `Podés explorar ${quedan} vez más o responder.` : "Ya no podés explorar: respondé con consultar, sin_datos u orientar."} Solo JSON.`,
+        });
+        continue;
+      }
+      if (!res.filas.length && !reintentoVacio) {
+        // Sin filas: casi siempre es un año que la tabla todavía no tiene ("este año")
+        // o un nombre mal escrito. Una vuelta más antes de decir que no hay datos.
+        reintentoVacio = true;
+        mensajes.push({ role: "assistant", content: r.texto }, {
+          role: "user",
+          content: "La consulta no devolvió filas. Si el período pedido no tiene datos todavía, consultá el último período " +
+            "disponible de esa tabla (max(anio)) y aclaralo en pregunta_completa; si filtraste por un nombre, probá con ILIKE " +
+            "y una palabra clave más corta. Si de verdad no hay datos, respondé sin_datos. Solo JSON.",
         });
         continue;
       }
