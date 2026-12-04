@@ -54,7 +54,12 @@ export async function descargar(url: string, intentos = 3): Promise<Response> {
   for (let i = 0; i < intentos; i++) {
     try {
       const r = await fetch(url, {
-        headers: { "User-Agent": "Mozilla/5.0 (compatible; MDP-Databot/1.0)" },
+        // Accept-Language explícito: Deno manda "*" y el portal municipal (Drupal) responde 400 a algunos archivos.
+        headers: {
+          "User-Agent": "Mozilla/5.0 (compatible; MDP-Databot/1.0)",
+          "Accept": "text/csv,application/octet-stream,*/*;q=0.8",
+          "Accept-Language": "es-AR,es;q=0.9",
+        },
         signal: AbortSignal.timeout(60_000),
       });
       if (r.status >= 500) throw new Error(`HTTP ${r.status} en ${url}`);

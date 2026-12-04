@@ -72,13 +72,23 @@ async function cargarRecurso(p: Pedido) {
   const id = await iniciarCarga(`${paquete} / ${p.recurso}`);
   try {
     const r = await descargar(p.url);
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const bytes = new Uint8Array(await r.arrayBuffer());
+    let bytes: Uint8Array;
+    let via = "funcion";
+    if (r.ok) bytes = new Uint8Array(await r.arrayBuffer());
+    else if (r.status === 400 || r.status === 403) {
+      // El portal municipal rechaza a las Edge Functions en algunos archivos y a
+      // la base no: se baja desde Postgres (extensión http), con los bytes intactos.
+      await r.body?.cancel();
+      const b = await db()`select status, cuerpo from bot.descargar_bytes(${p.url})`;
+      if (b[0]?.status !== 200) throw new Error(`HTTP ${r.status} desde la función y ${b[0]?.status} desde la base`);
+      bytes = new Uint8Array(b[0].cuerpo);
+      via = "base";
+    } else throw new Error(`HTTP ${r.status}`);
     if (bytes.length > MAX_BYTES) throw new Error(`Archivo demasiado grande (${bytes.length} bytes)`);
     const hash = await sha256(bytes);
     const prev = await db()`select sha256 from crudo.recursos where paquete = ${paquete} and recurso = ${p.recurso}`;
     if (!p.forzar && prev[0]?.sha256 === hash) {
-      await terminarCarga(id, "sin_cambios", 0, { motivo: "mismo archivo" });
+      await terminarCarga(id, "sin_cambios", 0, { motivo: "mismo archivo", via });
       return { paquete, recurso: p.recurso, sin_cambios: true };
     }
     const { texto, codificacion } = decodificar(bytes);
@@ -97,7 +107,7 @@ async function cargarRecurso(p: Pedido) {
         await t`insert into crudo.filas ${t(lote, ["paquete", "recurso", "n", "d"])}`;
       }
     });
-    await terminarCarga(id, "ok", filas.length, { codificacion, columnas: todo.columnas, total_archivo: todo.filas.length });
+    await terminarCarga(id, "ok", filas.length, { codificacion, via, columnas: todo.columnas, total_archivo: todo.filas.length });
     return { paquete, recurso: p.recurso, filas: filas.length, total_archivo: todo.filas.length, columnas: todo.columnas };
   } catch (e) {
     await terminarCarga(id, "error", null, { error: String(e) });
